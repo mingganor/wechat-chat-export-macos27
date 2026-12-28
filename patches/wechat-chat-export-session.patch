@@ -1,0 +1,96 @@
+From d59c6ba88274 (shibanyu333/wechat-chat-export main at 2026-11-14)
+--- a/engine.py
++++ b/engine.py
+@@ -116,13 +116,15 @@
+             steps = 3
+             still += 1
+             if still >= 8:
+-                # 别急着收：微信到达已加载块的顶部后要去拉更早的历史，慢的时候
+-                # 能停十几秒。多等一次再试两下，两下都不动才算真的到开头，
+-                # 否则会把"正在加载"当成"没有更早的消息"，导出少一大截。
+-                time.sleep(2.5)
++                # 耐心等微信把更早的历史块加载出来。原版只等约 6 秒就判定到顶，
++                # 在 macOS 27 上实测会提前误判（把当天一小段当成开头，上面还有更早的
++                # 消息）。这里改为最多等 45 秒，期间持续尝试上滚。
++                progress("  · 画面暂时不动，等待更早的历史块加载(最多 45 秒)...")
+                 moved = False
+-                for _ in range(2):
++                deadline = time.time() + 45
++                while time.time() < deadline:
+                     check_stop()
++                    time.sleep(2.0)
+                     _, g2 = v.scroll_settled(3, steps=3, before=prev)
+                     d2, s2 = match_shift(prev, g2)
+                     prev = g2
+@@ -132,6 +134,7 @@
+                 if not moved:
+                     progress(f"  · 已到会话开头(第 {i+1} 轮)")
+                     return i + 1
++                progress("  · 更早的历史已加载，继续向上...")
+                 still = 0
+                 steps = 3
+                 continue
+@@ -161,6 +164,14 @@
+     calibrated_forward = False
+     rgb, gray = initial_frame if initial_frame is not None else v.grab()
+     canvas = rgb
++    checkpoint_path = os.path.join(TMP_DIR, "stitch_checkpoint.png")
++
++    def save_checkpoint():
++        tmp_path = checkpoint_path + ".tmp"
++        canvas.save(tmp_path, format="PNG")
++        os.replace(tmp_path, checkpoint_path)
++
++    save_checkpoint()
+     H = gray.shape[0]
+     # 起始帧也要处理语音(顶部这一屏的语音气泡)
+     v.capture_frame_image = rgb
+@@ -224,6 +235,8 @@
+             merged = Image.new("RGB", (canvas.width, canvas.height + d))
+             merged.paste(canvas, (0, 0)); merged.paste(new_bottom, (0, canvas.height))
+             canvas = merged
++            if i % 5 == 0:
++                save_checkpoint()
+             prev_gray = gray
+             if i % 8 == 0:
+                 progress(f"  ...已抓取 {canvas.height}px")
+@@ -305,6 +318,7 @@
+         merged = Image.new("RGB", (canvas.width, canvas.height + 30 + rgb.height), bg)
+         merged.paste(canvas, (0, 0)); merged.paste(rgb, (0, canvas.height + 30))
+         canvas = merged
++        save_checkpoint()
+         prev_gray = gray
+         still = seek = lost = 0
+         steps = 2         # 续接后小步起步，降低再次跨过去的概率
+@@ -389,7 +403,8 @@
+     initial[0].save(os.path.join(TMP_DIR, 'current_start.png'))
+     progress('· 当前首屏已保存，直接向下抓取')
+     if not do_voice:
+-        return stitch_down(v, max_steps, progress=progress, strict_current=True,
++        flexible = os.environ.get("WXEXPORT_FLEX_CURRENT") == "1"
++        return stitch_down(v, max_steps, progress=progress, strict_current=not flexible,
+                            initial_frame=initial), 0
+     from voice import find_candidates, transcribe_down
+     inspected = 0
+--- a/wechat_ui.py
++++ b/wechat_ui.py
+@@ -54,6 +54,8 @@
+ def clicks_requested_stop():
+     """用户是否在连点鼠标要求停止。"""
+     global _click_last, _click_allow
++    if os.environ.get("WXEXPORT_IGNORE_CLICK_STOP") == "1":
++        return False
+     now = time.time()
+     cnt = _click_counter()
+     if _click_last is None:
+--- a/wxexport.py
++++ b/wxexport.py
+@@ -126,7 +126,7 @@
+         print("  · 拼接长图:", sp)
+     elif sp and os.path.exists(sp):
+         os.remove(sp)
+-    if outputs:
++    if outputs and os.environ.get("WXEXPORT_NO_OPEN") != "1":
+         os.system(f'open "{d}"')
+ 
+ 

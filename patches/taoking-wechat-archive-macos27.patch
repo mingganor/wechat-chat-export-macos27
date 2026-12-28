@@ -1,0 +1,31 @@
+From bea1322a0f05 (taoking/wechat-archive main at 2026-10-13)
+--- a/tools/wechat_keys/workflow.py
++++ b/tools/wechat_keys/workflow.py
+@@ -189,7 +189,14 @@
+     if wechat_pids():
+         raise WorkflowError("准备临时副本前请完全退出微信。")
+     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)])
+-    run(["/usr/bin/codesign", "--verify", "-R", '=anchor apple generic and certificate leaf[subject.OU] = "5A4RE8SF68"', str(app)])
++    # App Store-installed WeChat is signed with "Apple Mac OS Application Signing"
++    # (its certificate leaf has no OU), so the old Developer-ID requirement string
++    # rejects a legitimate copy.  Verify the designated requirement's actual
++    # TeamIdentifier below instead; deep/strict verification above still applies.
++    requirement = subprocess.run(["/usr/bin/codesign", "-d", "-r", "-", str(app)],
++                                 capture_output=True, text=True).stdout
++    if 'anchor apple generic' not in requirement:
++        raise WorkflowError("来源不是已验证的 Apple 签名；请先恢复官方微信。")
+     signature = subprocess.run(["/usr/bin/codesign", "-dvv", str(app)], capture_output=True).stderr.decode()
+     if "TeamIdentifier=5A4RE8SF68" not in signature:
+         raise WorkflowError("来源不是已验证的腾讯官方签名；请先恢复官方微信。")
+@@ -206,6 +213,11 @@
+     # Preserve identity, app groups, sandbox and JIT. Removing them broke startup.
+     original["com.apple.security.get-task-allow"] = True
+     original["com.apple.security.cs.disable-library-validation"] = True
++    # macOS 27 rejects an ad-hoc signature that still carries the App Store
++    # team-identity claims ("adhoc signed but contains restricted entitlements").
++    # Keep the sandbox/app-group permissions; drop only the two team claims.
++    original.pop("com.apple.application-identifier", None)
++    original.pop("com.apple.developer.team-identifier", None)
+     permissions = destination.parent / "debug-entitlements.plist"
+     permissions.write_bytes(plistlib.dumps(original))
+     permissions.chmod(0o600)

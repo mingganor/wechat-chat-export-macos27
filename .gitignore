@@ -1,0 +1,47 @@
+# Sensitive local artifacts — never commit a single one of these.
+chat-exports/
+wxexport-work/
+xwechat_files/
+wx-export/
+wechat/
+data/
+_tmp/
+tmp/
+export/
+namemap.json
+index.html
+index.csv
+chat_history.txt
+rawkeys.txt
+keys.json
+all_keys.json
+all_keys*.json
+*.messages.json
+*.stats.json
+messages.json
+messages-*.json
+stats.json
+stats-*.json
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Screenshots, exports, archives
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.pdf
+*.docx
+*.zip
+*.tar.gz
+*.dmg
+
+# Local environment
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+.env
